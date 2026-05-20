@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+:root {
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: #dbeafe;
+  --accent-border: #93c5fd;
+  --bg: #f6f7f9;
+  --border: #d9dee7;
+  --danger: #b42318;
+  --danger-border: #f1a29b;
+  --danger-soft: #fff0ee;
+  --focus: #2563eb;
+  --focus-ring: rgba(37, 99, 235, 0.18);
+  --muted: #697586;
+  --neutral-border: #cbd5e1;
+  --neutral-soft: #f8fafc;
+  --shadow: 0 12px 28px rgba(18, 25, 38, 0.07);
+  --success: #067647;
+  --success-border: #8ed9b6;
+  --success-soft: #ecfdf3;
+  --surface: #ffffff;
+  --surface-raised: #fbfcfe;
+  --text: #394150;
+  --text-strong: #111827;
+  --warning-border: #f7c86f;
+  --warning-soft: #fffaeb;
+  color: var(--text);
+  background: var(--bg);
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  font-synthesis: none;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#root {
+  min-height: 100vh;
+}
