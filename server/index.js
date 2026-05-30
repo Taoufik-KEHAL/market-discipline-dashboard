@@ -35,6 +35,8 @@ const fallbackState = {
   startingBalance: 150,
   currentBalance: 150,
   payoutPercent: 90,
+  selectedPlanId: 'auto',
+  noMartingaleTradeAmount: 1,
   lastSavedAt: null,
 }
 
@@ -93,9 +95,21 @@ async function ensureSchema(client) {
       starting_balance numeric(12, 2) NOT NULL DEFAULT 150,
       current_balance numeric(12, 2) NOT NULL DEFAULT 150,
       payout_percent numeric(5, 2) NOT NULL DEFAULT 90,
+      selected_plan_id text NOT NULL DEFAULT 'auto',
+      no_martingale_trade_amount numeric(12, 2) NOT NULL DEFAULT 1,
       last_saved_at timestamptz,
       updated_at timestamptz NOT NULL DEFAULT now()
     );
+  `)
+
+  await client.query(`
+    ALTER TABLE market_discipline_dashboard_state
+    ADD COLUMN IF NOT EXISTS selected_plan_id text NOT NULL DEFAULT 'auto';
+  `)
+
+  await client.query(`
+    ALTER TABLE market_discipline_dashboard_state
+    ADD COLUMN IF NOT EXISTS no_martingale_trade_amount numeric(12, 2) NOT NULL DEFAULT 1;
   `)
 
   await client.query(`
@@ -149,6 +163,12 @@ function toNumber(value, fallback = 0) {
   return Number.isFinite(number) ? number : fallback
 }
 
+function toPositiveNumber(value, fallback = 1) {
+  const number = toNumber(value, fallback)
+
+  return number > 0 ? number : fallback
+}
+
 function toJsonArray(value) {
   return Array.isArray(value) ? value : []
 }
@@ -163,6 +183,14 @@ function normalizeState(payload = {}) {
     ),
     currentBalance: toNumber(payload.currentBalance, fallbackState.currentBalance),
     payoutPercent: toNumber(payload.payoutPercent, fallbackState.payoutPercent),
+    selectedPlanId:
+      typeof payload.selectedPlanId === 'string'
+        ? payload.selectedPlanId
+        : fallbackState.selectedPlanId,
+    noMartingaleTradeAmount: toPositiveNumber(
+      payload.noMartingaleTradeAmount,
+      fallbackState.noMartingaleTradeAmount,
+    ),
     lastSavedAt: payload.lastSavedAt || null,
   }
 }
@@ -197,6 +225,8 @@ async function readTradingState(client) {
       starting_balance,
       current_balance,
       payout_percent,
+      selected_plan_id,
+      no_martingale_trade_amount,
       last_saved_at
     FROM market_discipline_dashboard_state
     WHERE id = 'default';
@@ -220,6 +250,8 @@ async function readTradingState(client) {
     startingBalance: Number(state.starting_balance),
     currentBalance: Number(state.current_balance),
     payoutPercent: Number(state.payout_percent),
+    selectedPlanId: state.selected_plan_id || fallbackState.selectedPlanId,
+    noMartingaleTradeAmount: Number(state.no_martingale_trade_amount),
     lastSavedAt: state.last_saved_at ? state.last_saved_at.toISOString() : null,
   }
 }
@@ -300,15 +332,19 @@ async function writeTradingState(client, payload) {
           starting_balance,
           current_balance,
           payout_percent,
+          selected_plan_id,
+          no_martingale_trade_amount,
           last_saved_at,
           updated_at
         )
-        VALUES ('default', $1, $2, $3, $4, $5, now())
+        VALUES ('default', $1, $2, $3, $4, $5, $6, $7, now())
         ON CONFLICT (id) DO UPDATE SET
           signals = EXCLUDED.signals,
           starting_balance = EXCLUDED.starting_balance,
           current_balance = EXCLUDED.current_balance,
           payout_percent = EXCLUDED.payout_percent,
+          selected_plan_id = EXCLUDED.selected_plan_id,
+          no_martingale_trade_amount = EXCLUDED.no_martingale_trade_amount,
           last_saved_at = EXCLUDED.last_saved_at,
           updated_at = now();
       `,
@@ -317,6 +353,8 @@ async function writeTradingState(client, payload) {
         state.startingBalance,
         state.currentBalance,
         state.payoutPercent,
+        state.selectedPlanId,
+        state.noMartingaleTradeAmount,
         state.lastSavedAt,
       ],
     )

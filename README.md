@@ -17,6 +17,12 @@ app and exposes the API used by the frontend.
 
 - Balance-based plan selection. The active plan changes automatically from the
   current account balance.
+- Custom initial amount. The dashboard lets the user set the starting account
+  amount before tracking a session.
+- Manual plan choice. The dashboard can stay on automatic balance-based plans or
+  use a selected plan for the next session.
+- No Martingale mode. A fixed-stake plan uses one trade amount per signal with
+  no recovery sequence.
 - Signal result buttons. The app calculates the profit or loss for each possible
   result using the current staking sequence and payout percentage.
 - Live session tracking. The screen shows session profit, opening balance, live
@@ -139,9 +145,11 @@ The main frontend logic lives in `src/App.jsx`.
 
 - `signals`: unsaved signal results in the current session.
 - `history`: saved sessions shown in the journal.
-- `startingBalance`: initial account value loaded from stored state.
+- `startingBalance`: editable initial account value loaded from stored state.
 - `currentBalance`: balance at the start of the current session.
 - `payoutPercent`: payout used to calculate each result button.
+- `selectedPlanId`: `auto` for balance-based plan selection, or a manual plan id.
+- `noMartingaleTradeAmount`: fixed trade amount used by the No Martingale plan.
 - `lastSavedAt`: timestamp updated when local state changes.
 
 The computed `tradingData` object combines these values and is the payload saved
@@ -149,7 +157,7 @@ locally and remotely.
 
 ### Plan Selection
 
-`getPlanByBalance(balance)` chooses the active plan:
+By default, `getPlanByBalance(balance)` chooses the active plan:
 
 | Balance range | Plan | Sequence | Target | Max signals | Full-loss limit |
 | --- | --- | --- | --- | --- | --- |
@@ -158,8 +166,13 @@ locally and remotely.
 | `250-399.99` | Growth Plan | `2 -> 4 -> 10` | `$12-$15` | `6-8` | `1` |
 | `400-699.99` | Advanced Growth | `3 -> 6 -> 15` | `$18-$20` | `6-8` | `1` |
 | `>= 700` | Large Account Conservative | `5 -> 10 -> 25` | `$30-$35` | `5-7` | `1` |
+| Manual | No Martingale | fixed amount | dynamic | `8-10` | `3` |
 
-The plan affects the signal buttons, profit calculations, full-loss amount,
+The plan selector can also override the balance-based choice with a manual plan.
+Changing the plan is disabled while there are unsaved signals, so a single
+active session keeps one staking sequence. When No Martingale is selected, the
+trade amount input controls the single fixed amount used for each signal. The
+active plan affects the signal buttons, profit calculations, full-loss amount,
 recommendation text, and hard stop behavior.
 
 ### Profit Calculation
@@ -275,6 +288,8 @@ Stores the single live state row with id `default`.
 | `starting_balance` | `numeric(12, 2)` | Starting balance loaded into the app. |
 | `current_balance` | `numeric(12, 2)` | Balance before the active session. |
 | `payout_percent` | `numeric(5, 2)` | Current payout percentage. |
+| `selected_plan_id` | `text` | `auto` or the selected manual plan id. |
+| `no_martingale_trade_amount` | `numeric(12, 2)` | Fixed amount for the No Martingale plan. |
 | `last_saved_at` | `timestamptz` | Last frontend save timestamp. |
 | `updated_at` | `timestamptz` | Last database update timestamp. |
 
@@ -319,9 +334,9 @@ Edit `.env` and set your PostgreSQL connection:
 
 ```bash
 API_PORT=3001
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/market_discipline_dashboard
+DATABASE_URL=postgres://change-this-db-user:change-this-db-password@localhost:5432/market_discipline_dashboard
 PGSSL=false
-APP_USERNAME=admin
+APP_USERNAME=change-this-app-username
 APP_PASSWORD=change-this-long-random-app-password
 ```
 
@@ -456,7 +471,7 @@ APP_PORT=80
 POSTGRES_DB=market_discipline_dashboard
 POSTGRES_USER=market_discipline_app
 POSTGRES_PASSWORD=replace-with-a-long-random-password
-APP_USERNAME=admin
+APP_USERNAME=replace-with-app-username
 APP_PASSWORD=replace-with-a-long-random-app-password
 ```
 
@@ -481,7 +496,7 @@ a server such as a DigitalOcean droplet.
 ### Deploy To Default Folder
 
 ```bash
-./scripts/deploy-droplet.sh root@YOUR_DROPLET_IP
+./scripts/deploy-droplet.sh ssh-user@server-host
 ```
 
 Default remote folder:
@@ -493,7 +508,7 @@ Default remote folder:
 ### Deploy To A Custom Folder
 
 ```bash
-./scripts/deploy-droplet.sh root@YOUR_DROPLET_IP /opt/my-app
+./scripts/deploy-droplet.sh ssh-user@server-host /opt/my-app
 ```
 
 ### What The Deployment Script Does
@@ -514,7 +529,7 @@ Default remote folder:
 8. Checks that Docker Compose v2 is available.
 9. Generates secrets with `openssl rand -hex 24` when possible.
 10. Creates a remote `.env` if one does not already exist.
-11. Adds `APP_USERNAME=admin` if missing.
+11. Adds a generated `APP_USERNAME` if missing.
 12. Adds a generated `APP_PASSWORD` if missing.
 13. Runs:
 
@@ -534,13 +549,13 @@ The deployment script creates Basic Auth credentials automatically if they are
 missing. Retrieve them with:
 
 ```bash
-ssh root@YOUR_DROPLET_IP "cd /opt/market-discipline-dashboard && grep '^APP_' .env"
+ssh ssh-user@server-host "cd /opt/market-discipline-dashboard && grep '^APP_' .env"
 ```
 
 Then open:
 
 ```text
-http://YOUR_DROPLET_IP
+http://server-host
 ```
 
 Use the printed `APP_USERNAME` and `APP_PASSWORD` in the browser login prompt.
@@ -569,7 +584,7 @@ docker compose up -d
 The app will then be available at:
 
 ```text
-http://YOUR_DROPLET_IP:8080
+http://server-host:8080
 ```
 
 ## Useful Commands
@@ -620,7 +635,7 @@ curl http://localhost/api/health
 If Basic Auth is enabled:
 
 ```bash
-curl -u admin:YOUR_APP_PASSWORD http://localhost/api/health
+curl -u app-username:app-password http://localhost/api/health
 ```
 
 ### Stop Docker Stack
@@ -665,13 +680,13 @@ Basic Auth is enabled. Use the values from `APP_USERNAME` and `APP_PASSWORD`.
 Check the API health endpoint:
 
 ```bash
-curl -u admin:YOUR_APP_PASSWORD http://localhost/api/health
+curl -u app-username:app-password http://localhost/api/health
 ```
 
 For local development with Vite, use:
 
 ```bash
-curl -u admin:YOUR_APP_PASSWORD http://localhost:3001/api/health
+curl -u app-username:app-password http://localhost:3001/api/health
 ```
 
 ### Port 80 Is Already Used

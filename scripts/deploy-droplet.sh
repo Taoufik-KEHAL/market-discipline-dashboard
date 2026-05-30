@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: ./scripts/deploy-droplet.sh user@droplet-ip [remote_dir]"
+  echo "Usage: ./scripts/deploy-droplet.sh ssh-user@server-host [remote_dir]"
   exit 1
 fi
 
@@ -43,21 +43,26 @@ generate_secret() {
   fi
 }
 
+generate_username() {
+  printf 'dashboard_%s\n' "$(generate_secret | cut -c 1-12)"
+}
+
 if [[ ! -f .env ]]; then
   POSTGRES_PASSWORD="$(generate_secret)"
+  APP_USERNAME="$(generate_username)"
   APP_PASSWORD="$(generate_secret)"
   cat > .env <<EOF
 APP_PORT=80
 POSTGRES_DB=market_discipline_dashboard
 POSTGRES_USER=market_discipline_app
 POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-APP_USERNAME=admin
+APP_USERNAME=${APP_USERNAME}
 APP_PASSWORD=${APP_PASSWORD}
 EOF
 fi
 
 if ! grep -q '^APP_USERNAME=' .env; then
-  printf '\nAPP_USERNAME=admin\n' >> .env
+  printf '\nAPP_USERNAME=%s\n' "$(generate_username)" >> .env
 fi
 
 if ! grep -q '^APP_PASSWORD=' .env; then

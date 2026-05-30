@@ -10,8 +10,86 @@ import {
 } from 'lucide-react'
 
 const STORAGE_KEY = 'market-discipline-dashboard-v4'
+const DEFAULT_STARTING_BALANCE = 150
 const DEFAULT_PAYOUT_PERCENT = 90
+const DEFAULT_NO_MARTINGALE_TRADE_AMOUNT = 1
 const API_STATE_ENDPOINT = '/api/state'
+const AUTO_PLAN_ID = 'auto'
+const NO_MARTINGALE_PLAN_ID = 'no-martingale'
+const PLAN_OPTIONS = [
+  {
+    id: 'recovery',
+    name: 'Recovery / Defensive',
+    balanceRange: '< 120',
+    sequence: [1, 2],
+    targetMin: 3,
+    targetMax: 5,
+    maxSignalsSoft: 4,
+    maxSignalsHard: 6,
+    maxFullLosses: 1,
+    note: 'Account is under pressure. Use only two tries and protect capital.',
+  },
+  {
+    id: 'base',
+    name: 'Base Plan',
+    balanceRange: '120-249.99',
+    sequence: [1, 2, 5],
+    targetMin: 7,
+    targetMax: 8,
+    maxSignalsSoft: 6,
+    maxSignalsHard: 8,
+    maxFullLosses: 1,
+    note: 'Best balance between growth and protection for a small account.',
+  },
+  {
+    id: 'growth',
+    name: 'Growth Plan',
+    balanceRange: '250-399.99',
+    sequence: [2, 4, 10],
+    targetMin: 12,
+    targetMax: 15,
+    maxSignalsSoft: 6,
+    maxSignalsHard: 8,
+    maxFullLosses: 1,
+    note: 'Account is stronger, but one full failed signal still stops the day.',
+  },
+  {
+    id: 'advanced',
+    name: 'Advanced Growth',
+    balanceRange: '400-699.99',
+    sequence: [3, 6, 15],
+    targetMin: 18,
+    targetMax: 20,
+    maxSignalsSoft: 6,
+    maxSignalsHard: 8,
+    maxFullLosses: 1,
+    note: 'This level targets around $20/day after the balance is stronger.',
+  },
+  {
+    id: 'large',
+    name: 'Large Account Conservative',
+    balanceRange: '>= 700',
+    sequence: [5, 10, 25],
+    targetMin: 30,
+    targetMax: 35,
+    maxSignalsSoft: 5,
+    maxSignalsHard: 7,
+    maxFullLosses: 1,
+    note: 'Higher amounts, but still one full failed signal means stop.',
+  },
+  {
+    id: NO_MARTINGALE_PLAN_ID,
+    name: 'No Martingale',
+    balanceRange: 'fixed amount',
+    sequence: [DEFAULT_NO_MARTINGALE_TRADE_AMOUNT],
+    targetMin: 2,
+    targetMax: 3,
+    maxSignalsSoft: 8,
+    maxSignalsHard: 10,
+    maxFullLosses: 3,
+    note: 'One fixed trade per signal. No recovery step after a loss.',
+  },
+]
 
 function todayKey() {
   const today = new Date()
@@ -38,67 +116,34 @@ function createId() {
 
 function getPlanByBalance(balance) {
   if (balance < 120) {
-    return {
-      name: 'Recovery / Defensive',
-      sequence: [1, 2],
-      targetMin: 3,
-      targetMax: 5,
-      maxSignalsSoft: 4,
-      maxSignalsHard: 6,
-      maxFullLosses: 1,
-      note: 'Account is under pressure. Use only two tries and protect capital.',
-    }
+    return PLAN_OPTIONS[0]
   }
 
   if (balance < 250) {
-    return {
-      name: 'Base Plan',
-      sequence: [1, 2, 5],
-      targetMin: 7,
-      targetMax: 8,
-      maxSignalsSoft: 6,
-      maxSignalsHard: 8,
-      maxFullLosses: 1,
-      note: 'Best balance between growth and protection for a small account.',
-    }
+    return PLAN_OPTIONS[1]
   }
 
   if (balance < 400) {
-    return {
-      name: 'Growth Plan',
-      sequence: [2, 4, 10],
-      targetMin: 12,
-      targetMax: 15,
-      maxSignalsSoft: 6,
-      maxSignalsHard: 8,
-      maxFullLosses: 1,
-      note: 'Account is stronger, but one full failed signal still stops the day.',
-    }
+    return PLAN_OPTIONS[2]
   }
 
   if (balance < 700) {
-    return {
-      name: 'Advanced Growth',
-      sequence: [3, 6, 15],
-      targetMin: 18,
-      targetMax: 20,
-      maxSignalsSoft: 6,
-      maxSignalsHard: 8,
-      maxFullLosses: 1,
-      note: 'This level targets around $20/day after the balance is stronger.',
-    }
+    return PLAN_OPTIONS[3]
   }
 
-  return {
-    name: 'Large Account Conservative',
-    sequence: [5, 10, 25],
-    targetMin: 30,
-    targetMax: 35,
-    maxSignalsSoft: 5,
-    maxSignalsHard: 7,
-    maxFullLosses: 1,
-    note: 'Higher amounts, but still one full failed signal means stop.',
+  return PLAN_OPTIONS[4]
+}
+
+function getPlanById(planId) {
+  return PLAN_OPTIONS.find((plan) => plan.id === planId)
+}
+
+function normalizeSelectedPlanId(value) {
+  if (value === AUTO_PLAN_ID || getPlanById(value)) {
+    return value
   }
+
+  return AUTO_PLAN_ID
 }
 
 function profitIfWin(sequence, winIndex, payoutPercent) {
@@ -115,22 +160,72 @@ function fullLossAmount(sequence) {
   return sequence.reduce((sum, item) => sum + item, 0)
 }
 
+function roundMoney(value) {
+  return Number(value.toFixed(2))
+}
+
+function formatDollar(value) {
+  return `$${value.toFixed(2)}`
+}
+
+function formatAmountInput(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return ''
+  }
+
+  return String(roundMoney(value))
+}
+
 function money(value) {
   return `${value >= 0 ? '+' : '-'}$${Math.abs(value).toFixed(2)}`
 }
 
+function normalizeNumber(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function normalizePositiveAmount(value, fallback) {
+  const number = normalizeNumber(value, fallback)
+
+  return number > 0 ? roundMoney(number) : fallback
+}
+
+function createNoMartingalePlan(tradeAmount, payoutPercent) {
+  const amount = normalizePositiveAmount(
+    tradeAmount,
+    DEFAULT_NO_MARTINGALE_TRADE_AMOUNT,
+  )
+  const profitPerWin = Math.max(
+    0.01,
+    roundMoney(amount * (payoutPercent / 100)),
+  )
+
+  return {
+    ...getPlanById(NO_MARTINGALE_PLAN_ID),
+    sequence: [amount],
+    targetMin: roundMoney(profitPerWin * 2),
+    targetMax: roundMoney(profitPerWin * 3),
+    note: `Fixed ${formatDollar(amount)} trade. One attempt per signal with no recovery step.`,
+  }
+}
+
 function normalizeTradingData(data = {}) {
+  const startingBalance = normalizeNumber(
+    data.startingBalance,
+    DEFAULT_STARTING_BALANCE,
+  )
+
   return {
     signals: Array.isArray(data.signals) ? data.signals : [],
     history: Array.isArray(data.history) ? data.history : [],
-    startingBalance:
-      typeof data.startingBalance === 'number' ? data.startingBalance : 150,
-    currentBalance:
-      typeof data.currentBalance === 'number' ? data.currentBalance : 150,
-    payoutPercent:
-      typeof data.payoutPercent === 'number'
-        ? data.payoutPercent
-        : DEFAULT_PAYOUT_PERCENT,
+    startingBalance,
+    currentBalance: normalizeNumber(data.currentBalance, startingBalance),
+    payoutPercent: normalizeNumber(data.payoutPercent, DEFAULT_PAYOUT_PERCENT),
+    selectedPlanId: normalizeSelectedPlanId(data.selectedPlanId),
+    noMartingaleTradeAmount: normalizePositiveAmount(
+      data.noMartingaleTradeAmount,
+      DEFAULT_NO_MARTINGALE_TRADE_AMOUNT,
+    ),
     lastSavedAt: data.lastSavedAt ?? null,
   }
 }
@@ -198,7 +293,18 @@ export default function MarketDisciplineDashboard() {
   const [currentBalance, setCurrentBalance] = useState(
     initialData.currentBalance,
   )
+  const [initialAmountInput, setInitialAmountInput] = useState(() =>
+    formatAmountInput(initialData.startingBalance),
+  )
   const [payoutPercent, setPayoutPercent] = useState(initialData.payoutPercent)
+  const [selectedPlanId, setSelectedPlanId] = useState(
+    initialData.selectedPlanId,
+  )
+  const [noMartingaleTradeAmount, setNoMartingaleTradeAmount] = useState(
+    initialData.noMartingaleTradeAmount,
+  )
+  const [noMartingaleTradeAmountInput, setNoMartingaleTradeAmountInput] =
+    useState(() => formatAmountInput(initialData.noMartingaleTradeAmount))
   const [lastSavedAt, setLastSavedAt] = useState(initialData.lastSavedAt)
   const [, setDatabaseStatus] = useState('checking')
 
@@ -209,6 +315,8 @@ export default function MarketDisciplineDashboard() {
       startingBalance,
       currentBalance,
       payoutPercent,
+      selectedPlanId,
+      noMartingaleTradeAmount,
       lastSavedAt,
     }),
     [
@@ -217,6 +325,8 @@ export default function MarketDisciplineDashboard() {
       startingBalance,
       currentBalance,
       payoutPercent,
+      selectedPlanId,
+      noMartingaleTradeAmount,
       lastSavedAt,
     ],
   )
@@ -230,8 +340,14 @@ export default function MarketDisciplineDashboard() {
         setSignals(remoteData.signals)
         setHistory(remoteData.history)
         setStartingBalance(remoteData.startingBalance)
+        setInitialAmountInput(formatAmountInput(remoteData.startingBalance))
         setCurrentBalance(remoteData.currentBalance)
         setPayoutPercent(remoteData.payoutPercent)
+        setSelectedPlanId(remoteData.selectedPlanId)
+        setNoMartingaleTradeAmount(remoteData.noMartingaleTradeAmount)
+        setNoMartingaleTradeAmountInput(
+          formatAmountInput(remoteData.noMartingaleTradeAmount),
+        )
         setLastSavedAt(remoteData.lastSavedAt)
         setDatabaseStatus('connected')
       } catch (error) {
@@ -281,7 +397,30 @@ export default function MarketDisciplineDashboard() {
     [signals],
   )
   const liveBalance = currentBalance + todayProfit
-  const plan = useMemo(() => getPlanByBalance(currentBalance), [currentBalance])
+  const balancePlan = useMemo(
+    () => getPlanByBalance(currentBalance),
+    [currentBalance],
+  )
+  const noMartingalePlan = useMemo(
+    () => createNoMartingalePlan(noMartingaleTradeAmount, payoutPercent),
+    [noMartingaleTradeAmount, payoutPercent],
+  )
+  const plan = useMemo(
+    () => {
+      if (selectedPlanId === AUTO_PLAN_ID) {
+        return balancePlan
+      }
+
+      if (selectedPlanId === NO_MARTINGALE_PLAN_ID) {
+        return noMartingalePlan
+      }
+
+      return getPlanById(selectedPlanId) || balancePlan
+    },
+    [balancePlan, noMartingalePlan, selectedPlanId],
+  )
+  const isAutoPlan = selectedPlanId === AUTO_PLAN_ID
+  const isNoMartingalePlan = selectedPlanId === NO_MARTINGALE_PLAN_ID
   const fullLoss = useMemo(() => fullLossAmount(plan.sequence), [plan.sequence])
 
   const resultOptions = useMemo(() => {
@@ -289,7 +428,7 @@ export default function MarketDisciplineDashboard() {
       const profit = profitIfWin(plan.sequence, index, payoutPercent)
 
       return {
-        label: `Win on $${amount}`,
+        label: `Win on ${formatDollar(amount)}`,
         value: profit,
         type: `win${index + 1}`,
         note: money(profit),
@@ -299,13 +438,15 @@ export default function MarketDisciplineDashboard() {
     return [
       ...wins,
       {
-        label: 'Full loss',
+        label: isNoMartingalePlan
+          ? `Loss on ${formatDollar(fullLoss)}`
+          : 'Full loss',
         value: -fullLoss,
         type: 'loss',
         note: `-$${fullLoss.toFixed(2)}`,
       },
     ]
-  }, [plan.sequence, fullLoss, payoutPercent])
+  }, [plan.sequence, fullLoss, payoutPercent, isNoMartingalePlan])
 
   const stats = useMemo(() => {
     const fullLosses = signals.filter((signal) => signal.type === 'loss').length
@@ -325,11 +466,13 @@ export default function MarketDisciplineDashboard() {
     if (hasFullLoss) {
       status = 'STOP TODAY'
       statusTone = 'bg-red-100 text-red-800'
-      recommendation = `One full signal loss happened (-$${fullLoss.toFixed(2)}). Save the day and stop. No recovery trade.`
+      recommendation = isNoMartingalePlan
+        ? `Loss limit reached after ${fullLosses} fixed-amount losses (-${formatDollar(fullLoss * fullLosses)}). Save the day and stop. No recovery trade.`
+        : `One full signal loss happened (-${formatDollar(fullLoss)}). Save the day and stop. No recovery trade.`
     } else if (reachedFullTarget) {
       status = 'STOP IN PROFIT'
       statusTone = 'bg-green-100 text-green-800'
-      recommendation = `You reached the $${plan.targetMax} target. Save the day and protect the profit.`
+      recommendation = `You reached the ${formatDollar(plan.targetMax)} target. Save the day and protect the profit.`
     } else if (reachedMaxSignals) {
       status = 'STOP: MAX SIGNALS'
       statusTone = 'bg-orange-100 text-orange-800'
@@ -337,7 +480,7 @@ export default function MarketDisciplineDashboard() {
     } else if (reachedTarget) {
       status = 'SAFE TO STOP'
       statusTone = 'bg-emerald-100 text-emerald-800'
-      recommendation = `You reached at least $${plan.targetMin}. This is already a valid winning session.`
+      recommendation = `You reached at least ${formatDollar(plan.targetMin)}. This is already a valid winning session.`
     } else if (reachedSoftMax) {
       status = 'BE CAREFUL'
       statusTone = 'bg-yellow-100 text-yellow-800'
@@ -351,7 +494,7 @@ export default function MarketDisciplineDashboard() {
       statusTone,
       recommendation,
     }
-  }, [signals, todayProfit, plan, fullLoss])
+  }, [signals, todayProfit, plan, fullLoss, isNoMartingalePlan])
 
   const journalStats = useMemo(() => {
     const last30Sessions = [...history].slice(-30)
@@ -414,6 +557,27 @@ export default function MarketDisciplineDashboard() {
     stats.status === 'STOP TODAY' ||
     stats.status === 'STOP IN PROFIT' ||
     stats.status === 'STOP: MAX SIGNALS'
+  const parsedInitialAmount = Number(initialAmountInput)
+  const normalizedInitialAmount =
+    initialAmountInput.trim() !== '' && Number.isFinite(parsedInitialAmount)
+      ? roundMoney(parsedInitialAmount)
+      : null
+  const canApplyInitialAmount =
+    signals.length === 0 &&
+    normalizedInitialAmount !== null &&
+    normalizedInitialAmount >= 0 &&
+    normalizedInitialAmount !== roundMoney(startingBalance)
+  const parsedNoMartingaleAmount = Number(noMartingaleTradeAmountInput)
+  const normalizedNoMartingaleAmount =
+    noMartingaleTradeAmountInput.trim() !== '' &&
+    Number.isFinite(parsedNoMartingaleAmount)
+      ? roundMoney(parsedNoMartingaleAmount)
+      : null
+  const canApplyNoMartingaleAmount =
+    signals.length === 0 &&
+    normalizedNoMartingaleAmount !== null &&
+    normalizedNoMartingaleAmount > 0 &&
+    normalizedNoMartingaleAmount !== roundMoney(noMartingaleTradeAmount)
 
   function markSaved() {
     setLastSavedAt(new Date().toISOString())
@@ -485,6 +649,32 @@ export default function MarketDisciplineDashboard() {
     markSaved()
   }
 
+  function handlePlanChange(value) {
+    if (signals.length > 0) return
+
+    setSelectedPlanId(normalizeSelectedPlanId(value))
+    markSaved()
+  }
+
+  function applyInitialAmount() {
+    if (!canApplyInitialAmount) return
+
+    setStartingBalance(normalizedInitialAmount)
+    setCurrentBalance(normalizedInitialAmount)
+    setInitialAmountInput(formatAmountInput(normalizedInitialAmount))
+    markSaved()
+  }
+
+  function applyNoMartingaleAmount() {
+    if (!canApplyNoMartingaleAmount) return
+
+    setNoMartingaleTradeAmount(normalizedNoMartingaleAmount)
+    setNoMartingaleTradeAmountInput(
+      formatAmountInput(normalizedNoMartingaleAmount),
+    )
+    markSaved()
+  }
+
   const progressPercent = Math.max(
     0,
     Math.min(100, (todayProfit / plan.targetMax) * 100),
@@ -512,7 +702,7 @@ export default function MarketDisciplineDashboard() {
             </div>
             <div>
               <div className="mb-1 flex justify-between text-xs text-slate-500">
-                <span>Target ${plan.targetMax}</span>
+                <span>Target {formatDollar(plan.targetMax)}</span>
                 <span>{progressPercent.toFixed(0)}%</span>
               </div>
               <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
@@ -525,7 +715,7 @@ export default function MarketDisciplineDashboard() {
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2 sm:gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+        <div className="grid grid-cols-1 gap-2 sm:gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
           <Card className="rounded-2xl shadow-sm">
             <CardContent className="space-y-3 p-3 sm:space-y-4 sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -585,7 +775,52 @@ export default function MarketDisciplineDashboard() {
           <Card className="rounded-2xl shadow-sm">
             <CardContent className="space-y-2 p-2 sm:space-y-3 sm:p-5">
               <h2 className="text-base font-semibold sm:text-xl">Session</h2>
+              <div className="rounded-lg border bg-white p-2 sm:rounded-xl sm:p-3">
+                <label className="block text-xs font-medium text-slate-500">
+                  Initial amount
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={initialAmountInput}
+                    onChange={(event) =>
+                      setInitialAmountInput(event.target.value)
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        applyInitialAmount()
+                      }
+                    }}
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-slate-900"
+                    disabled={signals.length > 0}
+                    title={
+                      signals.length > 0
+                        ? 'Save or undo the current signals first'
+                        : undefined
+                    }
+                  />
+                  <Button
+                    onClick={applyInitialAmount}
+                    className="h-10 rounded-xl px-3 text-sm"
+                    disabled={!canApplyInitialAmount}
+                    title={
+                      signals.length > 0
+                        ? 'Save or undo the current signals first'
+                        : undefined
+                    }
+                  >
+                    <Save className="mr-2 h-4 w-4" />
+                    Apply
+                  </Button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
+                <div className="rounded-lg border bg-white p-2 sm:rounded-xl sm:p-3">
+                  <p className="text-xs text-slate-500">Initial</p>
+                  <p className="text-lg font-bold sm:text-2xl">${startingBalance.toFixed(2)}</p>
+                </div>
                 <div className="rounded-lg border bg-white p-2 sm:rounded-xl sm:p-3">
                   <p className="text-xs text-slate-500">Profit</p>
                   <p
@@ -628,9 +863,81 @@ export default function MarketDisciplineDashboard() {
         <Card className="rounded-2xl border-slate-200 shadow-sm">
           <CardContent className="p-3 sm:p-5">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <p className="text-sm text-slate-500">Active plan</p>
-                <h2 className="text-xl font-bold sm:text-2xl">{plan.name}</h2>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between lg:min-w-96 lg:flex-col lg:justify-start">
+                <div>
+                  <p className="text-sm text-slate-500">Active plan</p>
+                  <h2 className="text-xl font-bold sm:text-2xl">{plan.name}</h2>
+                  <p className="text-sm text-slate-500">
+                    {isAutoPlan ? 'Auto by balance' : 'Manual choice'}
+                  </p>
+                </div>
+                <label className="grid gap-1 text-sm font-medium text-slate-600 sm:min-w-64">
+                  Plan choice
+                  <select
+                    value={selectedPlanId}
+                    onChange={(event) => handlePlanChange(event.target.value)}
+                    disabled={signals.length > 0}
+                    title={
+                      signals.length > 0
+                        ? 'Save or undo the current signals first'
+                        : undefined
+                    }
+                    className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-slate-900 disabled:opacity-60"
+                  >
+                    <option value={AUTO_PLAN_ID}>
+                      Auto by balance ({balancePlan.name})
+                    </option>
+                    {PLAN_OPTIONS.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name} ({option.balanceRange})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {isNoMartingalePlan ? (
+                  <div className="grid gap-1 text-sm font-medium text-slate-600 sm:min-w-64">
+                    <label htmlFor="no-martingale-amount">
+                      Trade amount
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="no-martingale-amount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={noMartingaleTradeAmountInput}
+                        onChange={(event) =>
+                          setNoMartingaleTradeAmountInput(event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            applyNoMartingaleAmount()
+                          }
+                        }}
+                        disabled={signals.length > 0}
+                        title={
+                          signals.length > 0
+                            ? 'Save or undo the current signals first'
+                            : undefined
+                        }
+                        className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-slate-900 disabled:opacity-60"
+                      />
+                      <Button
+                        onClick={applyNoMartingaleAmount}
+                        className="h-10 rounded-xl px-3 text-sm"
+                        disabled={!canApplyNoMartingaleAmount}
+                        title={
+                          signals.length > 0
+                            ? 'Save or undo the current signals first'
+                            : undefined
+                        }
+                      >
+                        <Save className="mr-2 h-4 w-4" />
+                        Apply
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
               <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
                 <div className="rounded-xl border bg-white p-3">
@@ -640,7 +947,7 @@ export default function MarketDisciplineDashboard() {
                 <div className="rounded-xl border bg-white p-3">
                   <p className="text-slate-500">Target</p>
                   <p className="font-bold">
-                    ${plan.targetMin}-${plan.targetMax}
+                    {formatDollar(plan.targetMin)}-{formatDollar(plan.targetMax)}
                   </p>
                 </div>
                 <div className="rounded-xl border bg-white p-3">
@@ -650,7 +957,9 @@ export default function MarketDisciplineDashboard() {
                   </p>
                 </div>
                 <div className="rounded-xl border bg-white p-3">
-                  <p className="text-slate-500">Full loss</p>
+                  <p className="text-slate-500">
+                    {isNoMartingalePlan ? 'Loss amount' : 'Full loss'}
+                  </p>
                   <p className="font-bold text-red-700">
                     -${fullLoss.toFixed(2)}
                   </p>
